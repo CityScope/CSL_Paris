@@ -134,7 +134,7 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 
 	int stateNumber <- 2;
 	string currentSimuState_str <- "present" among: ["present", "future"];
-	int currentSimuState<-0;
+	int currentSimuState<-1;
 	int currentStoryTellingState<-0;
 	list<string> catchPhrase<-["car traffic","moblilité douce","park","culture"];
 	bool updateSim<-true;
@@ -199,9 +199,10 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 	
 	//Use to store value in a json
 	float saveLocationInterval<-step;
-	int totalTimeInSec<-100; //24hx60minx60sec 1step is 10#sec
+	int totalTimeInSec<-1000; //24hx60minx60sec 1step is 10#sec
 	bool saveToJson<-true;
 	bool savetoShp<-false;
+	int offsettoSave<-250;
 	
 	init {
 		
@@ -271,8 +272,8 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 		
 		//create road agents using the shapefile and using the oneway column to check the orientation of the roads if there are directed
 		create road from: roads_shapefile with: [bike_lane::[int(read("bike_lane")),int(read("bike_l_aft"))],bus_lane::int(read("bus_lane")),ped_way::[int(read("p_before")),int(read("p_after"))], lanes_nb::[int(read("lanes")),int(read("pro_lanes"))], oneway::string(read("oneway")), sidewalk_size::float(read("sideoffset")), is_tunnel::[(read("tunnel")="yes"?true:false),(read("pro_tunnel")="yes"?true:false)]] {
-			maxspeed <- (lanes = 1 ? 30.0 : (lanes = 2 ? 40.0 : 50.0)) °km / °h;
-			lanes <- lanes_nb[currentSimuState];
+			maxspeed <- (num_lanes = 1 ? 30.0 : (num_lanes = 2 ? 40.0 : 50.0)) °km / °h;
+			num_lanes <- lanes_nb[currentSimuState];
 			create bikelane{
 				self.shape <- myself.shape;
 				//if myself.bike_lane[0] > 0 {is_bike_lane <- true;}//#FIXME A CHANGER EN FONCTION DE LA SIMUL
@@ -295,7 +296,7 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 			switch oneway {
 				match "no" {
 					create road {
-						lanes <- myself.lanes;
+						num_lanes <- myself.num_lanes;
 						lanes_nb <- myself.lanes_nb;
 						shape <- polyline(reverse(myself.shape.points));
 						maxspeed <- myself.maxspeed;
@@ -554,7 +555,7 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 		ask car {
 			do remove_and_die;
 		} 
-		ask road where (each.lanes > 0){
+		ask road where (each.num_lanes > 0){
 			loop i from: 0 to:length(agents_on) -1{
 				loop  j from: 0 to:length(agents_on[i]) -1 {
 					agents_on[i][j] <- [];
@@ -633,7 +634,7 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 		}
 	}
 	
-	reflex save_results when: (cycle mod totalTimeInSec = 0 and cycle>1)  {		
+	reflex save_roads when: (cycle mod (totalTimeInSec+offsettoSave) = 0 and cycle>0)  {		
 		write "save to results.json";
 		do savetoJSon;
 	}
@@ -643,11 +644,11 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 		map<string, unknown> test;
 		save "[" to: "result.json";
 		int curPed<-0;
-		ask car {
+		ask pedestrian {
 			test <+ "mode"::1;
 			test<+"path"::locs;
 			test<+locs;
-			t <- "{\n\"mode\": ["+ 1 + ","+"\"car\""+    "],\n\"path\": [";
+			t <- "{\n\"mode\": ["+ 1 + ","+"\"pedestrian\""+    "],\n\"path\": [";
 			int curLoc<-0;
 			loop l over: locs {
 				point loc<-CRS_transform(l, "EPSG:4326").location;				
@@ -673,7 +674,7 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 			}
 			t <- t + "]";	
 			t<- t+ "\n}";
-			if (curPed < (length(car) - 1)) {
+			if (curPed < (length(pedestrian) - 1)) {
 				t <- t + ",";
 			}
 			curPed<-curPed+1;
@@ -816,6 +817,9 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 				list<intersection> gp <- traffic_signals where(each.group = i);
 				int nb_phases <- length(remove_duplicates(gp collect(each.phase)));
 				list<list<road>> roads_per_phase <- list_with(nb_phases,[]);
+				write sample(roads_per_phase);
+				write "nb_phases" + nb_phases;
+				i <- nb_phases = 2 ? 1 : first(remove_duplicates(gp collect(each.phase)));
 				loop i1 over: gp{
 					list<intersection> i_group <- intersection where (each.group = i and each.phase = i1.phase) - i1;
 					loop i2 over: i_group{
@@ -828,7 +832,7 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 									add_next_road <- false;
 								}
 								if add_next_road{
-									roads_per_phase[i1.phase-1] << r;
+									roads_per_phase[i1.phase-i] << r;
 								}
 							}
 						}
@@ -1198,7 +1202,7 @@ species road  skills: [skill_road]{// schedules:[] {
 			to_display <- false;
 		}else {
 			to_display <- true;
-			int prev <- lanes;
+			int prev <- num_lanes;
 			if prev = 0{
 				agents_on <- list_with(new_number,list_with(length(shape.points)-1,[]));
 			}else if prev < new_number {
@@ -1236,7 +1240,7 @@ species road  skills: [skill_road]{// schedules:[] {
 				}
 				agents_on <- new_agents_on;		
 			}
-			lanes <- new_number;		
+			num_lanes <- new_number;		
 		}
 	}
 	
@@ -1584,7 +1588,7 @@ species pedestrian skills:[moving] control: fsm {//schedules:[]{
 		if (ce = nil or not(state in ["walk_to_objective","stroll_in_city"])) {
 			return {0,0};
 		} else {
-			float val <- side*(1.5+(ce.oneway='no'?(ce.lanes*3 + 0.25):(0.5*ce.lanes*3)) + ((currentSimuState=1) ? (offset*ce.sidewalk_size) : (offset*ce.sidewalk_size)/2));
+			float val <- side*(1.5+(ce.oneway='no'?(ce.num_lanes*3 + 0.25):(0.5*ce.num_lanes*3)) + ((currentSimuState=1) ? (offset*ce.sidewalk_size) : (offset*ce.sidewalk_size)/2));
 	// valeur a modifier, valeur doit etre independante de la simu
 			return{cos(heading + 90) * val, sin(heading + 90) * val};
 
@@ -1592,8 +1596,8 @@ species pedestrian skills:[moving] control: fsm {//schedules:[]{
 	} 
 	
 	reflex saveValue when:saveToJson{
-			if((time mod saveLocationInterval = 0) and (time mod totalTimeInSec)>1){
-		 	locs << {location.x,location.y,cycle};
+			if((time mod saveLocationInterval = 0) and (time mod totalTimeInSec)>1 and cycle>offsettoSave){
+		 	locs << {location.x+current_offset.x,location.y+current_offset.y,cycle-offsettoSave};
 		 	}
 	}
 	
@@ -1701,7 +1705,7 @@ species bike skills:[moving] {//schedules:[]{
 	
 	reflex saveValue when:saveToJson{
 			if((time mod saveLocationInterval = 0) and (time mod totalTimeInSec)>1){
-		 	locs << {location.x,location.y,cycle};
+		 	locs << {location.x+offset.x,location.y+offset.y,cycle};
 		 	}
 	}
 		
@@ -1809,9 +1813,7 @@ species car skills:[advanced_driving] {//schedules:[]{
 	reflex leave when: final_target = nil  {
 		if (target_intersection != nil and target_intersection.exit[currentSimuState]=target_intersection) {// reached an exit
 			if current_road != nil {
-				ask current_road as road {
-					do unregister(myself);
-				}
+			   do unregister();
 			}
 			current_lane <- 0;
 			if flip(proba_used_od) {
@@ -1853,9 +1855,7 @@ species car skills:[advanced_driving] {//schedules:[]{
 	 	fade_count <- fade_count - 1;
 		if fade_count = 0{
 			if current_road != nil {
-				ask current_road as road {
-					do unregister(myself);
-				}
+			  do unregister;
 			}			
 			if flip(proba_used_od) {
 				int od_index <- rnd_choice(od_weights[currentSimuState].values);
@@ -1921,7 +1921,7 @@ species car skills:[advanced_driving] {//schedules:[]{
 	
 	reflex saveValue when:saveToJson{
 			if((time mod saveLocationInterval = 0) and (time mod totalTimeInSec)>1){
-		 	locs << {location.x,location.y,cycle};
+		 	locs << {location.x+current_offset.x,location.y+current_offset.y,cycle};
 		 	}
 	}
 	
@@ -1946,9 +1946,7 @@ species car skills:[advanced_driving] {//schedules:[]{
 					new_path <- compute_path(graph: driving_road_network[currentSimuState], target: target_intersection);
 					current_path <- ([cr]+list<road> (new_path.edges)) as_path driving_road_network[currentSimuState];
 					location <- save_location;
-					ask current_road as road {
-						do unregister(myself);
-					}
+					do unregister;
 					current_road <- cr;
 					ask cr{
 						do register(myself, myself.current_lane);
@@ -2005,19 +2003,15 @@ species car skills:[advanced_driving] {//schedules:[]{
 	}
 
 	action remove_and_die {
-		if (current_road != nil) {
-			ask road(current_road) {
-				do unregister(myself);
-			}
-		}
+
+		do unregister;
+		
 		do die;
 	}
 
 	path set_path(path p){
 		if current_road != nil{
-			ask current_road as road {
-				do unregister(myself);
-			}
+			do unregister;
 		}
 		ask road(first(p.edges)){
 			do register(myself, myself.current_lane);
