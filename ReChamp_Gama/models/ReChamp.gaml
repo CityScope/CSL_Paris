@@ -12,8 +12,8 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 	file shape_file_bounds <- file("../includes/GIS/TableBounds.shp");
 	file buildings_shapefile <- file("../includes/GIS/buildings.shp");
 	
-	file roads_shapefile <- file("../includes/GIS/roads_OSM.shp");
-	file nodes_shapefile <- file("../includes/GIS/nodes_OSM.shp");
+	file roads_shapefile <- file("../includes/GIS/roads_OSM_test.shp");
+	file nodes_shapefile <- file("../includes/GIS/nodes_OSM_test.shp");
 	file signals_zone_shapefile <- file("../includes/GIS/signals_zone.shp");
 	
 	file bus_shapefile <- file("../includes/GIS/lignes_bus.shp");
@@ -200,7 +200,7 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 	//Use to store value in a json
 	float saveLocationInterval<-step;
 	int totalTimeInSec<-1000; //24hx60minx60sec 1step is 10#sec
-	bool saveToJson<-true;
+	bool saveToJson<-false;
 	bool savetoShp<-false;
 	int offsettoSave<-250;
 	
@@ -209,7 +209,7 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 		//------------------ STATIC AGENT ----------------------------------- //
 		
 		loop z over: zone_shapefile.contents {
-			zones << geometry(z);	
+			zones << z;	
 		}
 		geometry g <- geometry(shape_file_bounds);
 		loop z from: 1 to: length(zones)-1{
@@ -230,11 +230,11 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 			}
 		}
 		
-		loop g over: Nature_Now_shapefile {
+		loop nat over: Nature_Now_shapefile {
 			
-			if (g != nil and not empty(g)) and (g overlaps world) {
-				park p <- (park first_with(each.shape.area = g.area));
-				if (p = nil) {p <- park first_with (each.location = g.location);}
+			if (nat != nil and not empty(nat)) and (nat overlaps world) {
+				park p <- (park first_with(each.shape.area = nat.area));
+				if (p = nil) {p <- park first_with (each.location = nat.location);}
 				if (p != nil){p.state << "present";}
 			}
 		}
@@ -251,9 +251,9 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 				}
 			}
 		}
-		loop g over: Usage_Now_shapefile where (each != nil and each.area > 0) {
-			culture p <- (culture first_with(each.shape.area = g.area));
-			if (p = nil) {p <- culture first_with (each.location = g.location);}
+		loop g2 over: Usage_Now_shapefile where (each != nil and each.area > 0) {
+			culture p <- (culture first_with(each.shape.area = g2.area));
+			if (p = nil) {p <- culture first_with (each.location = g2.location);}
 			if (p != nil){p.state << "present";}
 		}
 		
@@ -266,7 +266,8 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 		
 		do manage_waiting_line;
 		create building from: buildings_shapefile with: [depth:float(read ("H_MOY"))];
-		create intersection from: nodes_shapefile with: [is_traffic_signal::(read("type") = "traffic_signals"),  is_crossing :: (string(read("crossing")) = "traffic_signals"), group :: int(read("group")), phase :: int(read("phase"))];
+//		create intersection from: nodes_shapefile with: [is_traffic_signal::(read("type") = "traffic_signals"),  is_crossing :: (string(read("crossing")) = "traffic_signals"), group :: int(read("group")), phase :: int(read("phase"))];
+		create intersection from: nodes_shapefile with: [id_gis::int(read("id")), is_traffic_signal::(read("type") = "traffic_signals"),  is_crossing :: (string(read("crossing")) = "traffic_signals"), group :: int(read("group")), phase :: int(read("phase"))];
 		create signals_zone from: signals_zone_shapefile;
 		
 		
@@ -372,28 +373,36 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 		
 		//creation of the road network using the road and intersection agents
 		graph tmp <- as_driving_graph(road, intersection) use_cache false;
+		intersection ii <- first(intersection where (each.id_gis = 161));
+		write ii.roads_in;
 		loop j from: 0 to:  stateNumber-1{
 			people_graph << as_edge_graph(road where (each.ped_way[j] != 0)) use_cache false;
 		}
 		
 		ask intersection where each.is_traffic_signal{
 			if empty(signals_zone overlapping self){
+//				write "removing "+id_gis;
 				is_traffic_signal <- false;
 			}
 		}
+				
 		
 		loop j from: 0 to:  stateNumber-1{
 			map general_speed_map <- road as_map (each::((each.hot_spot ? 1 : 50) * (each.shape.perimeter / each.maxspeed)/(0.1+each.lanes_nb[j])^2));
-			driving_road_network << (as_driving_graph(road where (each.lanes_nb[j] > 0), intersection)) with_weights general_speed_map use_cache false with_optimizer_type "NBAStarApprox";
+			driving_road_network << (as_driving_graph(road where (each.lanes_nb[j] > 0), intersection)) with_weights general_speed_map use_cache false with_shortest_path_algorithm "NBAStarApprox";
 		}
 		
+		write 'test3 '+first(intersection where (each.id_gis=161)).id_gis+' '+first(intersection where (each.id_gis=161)).is_traffic_signal;
+		
 		do init_traffic_signal;
+			write 'test4 '+first(intersection where (each.id_gis=161)).id_gis+' '+first(intersection where (each.id_gis=161)).is_traffic_signal;
+		
 		loop j from: 0 to: stateNumber - 1{
 			ask intersection where each.is_traffic_signal {
 				activityStates[j] <- (roads_in first_with (road(each).lanes_nb[j] > 0) != nil);	
 			}
 		}
-		
+				
 		loop j from: 0 to:  stateNumber-1{
 			ask intersection{
 				self.reachable_by_all[j] <- false;
@@ -431,17 +440,19 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 			} 
 		}
 		
+		
+		
 		// precompute paths with Dijkstra
 		create car returns: dummy_car;
 		path p;
 		loop j from: 0 to: stateNumber - 1{
 			map general_speed_map <- road as_map (each::((each.hot_spot ? 1 : 50) * (each.shape.perimeter / each.maxspeed)/(0.1+each.lanes_nb[j])^2));
-			graph tmp <- (as_driving_graph(road where (each.lanes_nb[j] > 0), intersection)) with_weights general_speed_map use_cache false with_optimizer_type "Dijkstra";
+			graph tmp_g <- (as_driving_graph(road where (each.lanes_nb[j] > 0), intersection)) with_weights general_speed_map use_cache false with_shortest_path_algorithm "Dijkstra";
 			loop od over: od_weights[j].keys {//♣	
 				ask first(dummy_car){
 					self.location <- od_origins[j][od].location;
 					target_intersection <- od_destinations[j][od];
-					p <- compute_path(graph: tmp, target: target_intersection);
+					p <- compute_path(graph: tmp_g, target: target_intersection);
 					ask current_road as road {
 						do unregister(myself);
 					}
@@ -602,7 +613,7 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 	reflex update_driving_graph when: cycle > 0 and every(10 #cycle){
 		loop j from: 0 to:  stateNumber-1{
 			map general_speed_map <- road as_map (each::((each.hot_spot ? 1 : 50) * (each.shape.perimeter / (max(1,each.mean_speed)) ^factor_avoid_tj)/(0.1+each.lanes_nb[j])^2));
-			driving_road_network[j] <- driving_road_network[j] with_weights general_speed_map  with_optimizer_type "NBAStarApprox";
+			driving_road_network[j] <- driving_road_network[j] with_weights general_speed_map  with_shortest_path_algorithm "NBAStarApprox";
 		}
 	}
 	
@@ -769,6 +780,7 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 		
 		list<intersection> traffic_signals <- intersection where each.is_traffic_signal ;
 		list<intersection> to_remove <- traffic_signals where empty(each.roads_in);
+		
 		ask to_remove {
 			is_traffic_signal <- false;
 		}
@@ -814,25 +826,55 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 		loop j from: 0 to:  stateNumber-1{
 			tmp_car_graph <- as_edge_graph(road where (each.lanes_nb[j] != 0)) use_cache false;
 			loop i over: (remove_duplicates(traffic_signals collect(each.group)) - 0) {	// loop over traffic signals groups
+				write i;
 				list<intersection> gp <- traffic_signals where(each.group = i);
+				if i=11{
+					write gp;
+					write gp collect (each.id_gis);
+				}
+	//			write gp;
 				int nb_phases <- length(remove_duplicates(gp collect(each.phase)));
+				if length(remove_duplicates(gp collect(each.phase)))<2{
+					write "Warning, only "+length(remove_duplicates(gp collect(each.phase)))+" phases detected for traffic signals group n°"+i;
+				}
+				if nb_phases != length(remove_duplicates(gp collect(each.phase))){
+					write "Warning, expecting "+nb_phases+" phases for group n°"+i+", but found "+remove_duplicates(gp collect(each.phase));
+				}
+			//	int nb_phases <- length(remove_duplicates(gp collect(each.phase)));
+			//	int nb_phases <- max(remove_duplicates(gp collect(each.phase)));
 				list<list<road>> roads_per_phase <- list_with(nb_phases,[]);
-				write sample(roads_per_phase);
-				write "nb_phases" + nb_phases;
-				i <- nb_phases = 2 ? 1 : first(remove_duplicates(gp collect(each.phase)));
+//				write sample(roads_per_phase);
+//				write "nb_phases: " + nb_phases;
+//				i <- nb_phases = 2 ? 1 : first(remove_duplicates(gp collect(each.phase)));
 				loop i1 over: gp{
 					list<intersection> i_group <- intersection where (each.group = i and each.phase = i1.phase) - i1;
 					loop i2 over: i_group{
 						path p <- path_between(tmp_car_graph,i1,i2);
+						//write 'edges '+int(i1)+" "+int(i2)+" "+p.edges;
+			//			write 'p';
+		//				write p;
 						bool add_next_road <- true; 
-						if i1.location = first(road(first(p.edges)).shape.points) and i2.location = last(road(last(p.edges)).shape.points){// do not add path if the path does not strictly joins the two intersections
+						if p!=nil and i1.location = first(road(first(p.edges)).shape.points) and i2.location = last(road(last(p.edges)).shape.points){// do not add path if the path does not strictly joins the two intersections
+	
 							loop r over: list<road>(p.edges){
 								r.tl_group <- i;
 								if (intersection(r.target_node).phase != 0 and intersection(r.target_node).phase != i1.phase) or (intersection(r.source_node).phase != 0 and intersection(r.source_node).phase != i1.phase){
 									add_next_road <- false;
 								}
 								if add_next_road{
-									roads_per_phase[i1.phase-i] << r;
+									//write 'test: '+int(i1)+' '+' i2: '+int(i2);
+				//					write "test: "+i;
+//									write i1.phase;
+						//			write roads_per_phase;
+//									write length(roads_per_phase);
+//									write(i1.phase);
+//									write nb_phases;
+//						//			write r;
+						//			if int(r)!=0{
+										roads_per_phase[i1.phase-1] << r;
+							//			write roads_per_phase;
+							//			write ' ';
+							//		}
 								}
 							}
 						}
@@ -877,30 +919,30 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 			float cpt_init <- rnd(traffic_light_duration);
 			bool green <- flip(0.5);
 			if (length(gp) = 1) {
-				ask (intersection(first(gp))) {
+				ask (first(gp)) {
 					if (green) {do to_green;} 
 					else {do to_red;}
 					float ref_angle <- 0.0;
 					if (length(roads_in) >= 2) {
 						road rd0 <- road(roads_in[0]);
 						list<point> pts <- rd0.shape.points;
-						ref_angle <- float(last(pts) direction_to rd0.location);
+						ref_angle <- last(pts) direction_to rd0.location;
 					}
 					do compute_crossing(ref_angle);
 				}	
 			} else {
 				point centroide <- mean (gp collect each.location);
-				float angle_ref <- centroide direction_to intersection(first(gp)).location;
+				float angle_ref <- centroide direction_to first(gp).location;
 				bool first <- true;
 				float ref_angle <- 0.0;
 				ask first(gp where (length(each.roads_in) > 0)) {
 					road rd0 <- road(roads_in[0]);
 					list<point> pts <- rd0.shape.points;
-					ref_angle <- float(last(pts) direction_to rd0.location);
+					ref_angle <- last(pts) direction_to rd0.location;
 				}
 				
 				loop si over: gp {
-					intersection ns <- intersection(si);
+					intersection ns <- si;
 					bool green_si <- green;
 					float ang <- abs((centroide direction_to ns.location) - angle_ref);
 					if (ang > 45 and ang < 135) or  (ang > 225 and ang < 315) {
@@ -984,7 +1026,7 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 		  		list<list<agent>> ag_l <- agents_on[i];
 				loop j from: 0 to: length(ag_l) - 1  {
 					list<agent> ag_s <- ag_l[j];
-					ag_s <- list<agent>(ag_s) where (each != nil and not dead(each));
+					ag_s <- ag_s where (each != nil and not dead(each));
 					agents_on[i][j] <- ag_s;
 				}
 			}
@@ -1123,7 +1165,7 @@ species building {
 	rgb color <- rgb(75,75,75);
 	aspect base {
 		if(showBuilding){
-		  draw shape color:rgb(75,75,75) empty:true depth:0;	
+		  draw shape color:rgb(75,75,75) wireframe: true depth:0;	
 		}
 	}
 }
@@ -1246,7 +1288,7 @@ species road  skills: [skill_road]{// schedules:[] {
 	
 	float compute_offset(int current_lane){
 		if lanes_nb[currentSimuState] = 0{
-			return 0;
+			return 0.0;
 		}else{
 			return offset_list[currentSimuState][min(current_lane,lanes_nb[currentSimuState] -1)];
 		}
@@ -1618,7 +1660,7 @@ species pedestrian skills:[moving] control: fsm {//schedules:[]{
 	  	}	
 	  	
 	  	if show_story{
-	  		draw circle(10) at: location+current_offset empty: true color: #white;
+	  		draw circle(10) at: location+current_offset wireframe: true color: #white;
 	  		draw line([location+current_offset+{1,-1}*5*sqrt(2),location+current_offset+{1,-1}*30*sqrt(2)]) color: #white;
 	  		draw line([location+current_offset+{1,-1}*30*sqrt(2)+{40*cos(angle),40*sin(angle)},location+current_offset+{1,-1}*30*sqrt(2)]) color: #white;
 	  		string text1 <- "Jean-Claude Régnault, 27 ans";
@@ -1733,8 +1775,8 @@ species bike skills:[moving] {//schedules:[]{
 	       		int cs <- old_indexes[1]-1;
 	       		
 	       		loop while: (ci < iop) or (ci = iop and cs < iops-1){
-					bikelane bl <- bikelane(p.edges[ci]);
-	       			l << bl.shape.points[cs]+bl.vec_ref[cs][1]*bl.offsets[currentSimuState];
+					bikelane bl2 <- bikelane(p.edges[ci]);
+	       			l << bl2.shape.points[cs]+bl2.vec_ref[cs][1]*bl2.offsets[currentSimuState];
 	       			cs <- cs + 1;
 	       			if cs > length(bikelane(p.edges[ci]).shape.points)-2{
 	       				cs <- 0;
@@ -1870,7 +1912,7 @@ species car skills:[advanced_driving] {//schedules:[]{
 				location <-starting_intersection.location;
 				current_path <- compute_path(graph: driving_road_network[currentSimuState], target: target_intersection);
 			}	
-			final_target <- target_intersection.location;
+			final_target <- agent(target_intersection.location);
 			current_lane <- 0;
 			current_trajectory <- [];
 			trail <- [];
@@ -1954,17 +1996,17 @@ species car skills:[advanced_driving] {//schedules:[]{
 					starting_intersection <- driving_road_network[currentSimuState] source_of current_road;	
 					current_index <- 0;
 					segment_index_on_road <- oldi;
-					final_target <- target_intersection.location;
+					final_target <- agent(target_intersection.location);
 					targets <- list<point> (current_path.edges accumulate (driving_road_network[currentSimuState] target_of each));
-					current_target <- first(targets);					
+					current_target <- agent(first(targets));					
 				}else{//target is not good or car in last road of path
 					current_path <- [road(current_road)] as_path driving_road_network[currentSimuState];
 					target_intersection <- driving_road_network[currentSimuState] target_of current_road;
 					starting_intersection <- driving_road_network[currentSimuState] source_of current_road;	
 					current_index <- 0;
-					final_target <- target_intersection.location;
+					final_target <- agent(target_intersection.location);
 					current_target <- final_target;
-					targets <- [final_target];
+					targets <- [point(final_target)];
 				}
 				path_updated <- true;
 			}			
@@ -2018,9 +2060,9 @@ species car skills:[advanced_driving] {//schedules:[]{
 		}	
 		current_index <- 0;
 		segment_index_on_road <- 0;
-		final_target <- target_intersection.location;
+		final_target <- agent(target_intersection.location);
 		targets <- list<point> (p.edges accumulate (driving_road_network[currentSimuState] target_of each));
-		current_target <- first(targets);
+		current_target <- agent(first(targets));
 		return p;
 	}
 	
@@ -2137,7 +2179,7 @@ species car skills:[advanced_driving] {//schedules:[]{
 	  		}
 	  		draw circle(2#m) at: starting_intersection.location color: #blue; 
 	  		draw circle(2#m) at: last(targets) color: #yellow; 
-	  		draw circle(2#m) at: current_target color: #yellow;
+	  		draw circle(2#m) at: point(current_target) color: #yellow;
 	  		draw circle(5#m) at: location color:#blue; 
 	  		
 	  	}
@@ -2155,7 +2197,7 @@ species graphicWorld{
 
 species signals_zone{
 		aspect base {
-			draw shape empty: true  color:#green;		
+			draw shape wireframe: true  color:#green;		
 		}
 }
 
@@ -2170,6 +2212,7 @@ species intersection skills: [skill_road_node] {//schedules:[]{
 	bool is_crossing;
 	int group;
 	int id;
+	int id_gis;
 //	float time_to_change <- traffic_light_duration;
 //	float free_time <- traffic_light_duration;
 	float cpt_free;
@@ -2268,7 +2311,7 @@ species intersection skills: [skill_road_node] {//schedules:[]{
 			if active{
 				draw circle(5) color: color_fire;
 			}else{
-				draw circle(5) color: #white empty: true;
+				draw circle(5) color: #white wireframe: true;
 			}
 		}
 		if showPedBlock  and master_intersection {
@@ -2296,11 +2339,12 @@ experiment ReChamp type: gui autorun:true virtual:true{
 	float minimum_cycle_duration<-0.025;	
 	output {
 
-		display champ type:opengl background:#black draw_env:true fullscreen:false  rotate:0 toolbar:false autosave:false synchronized:true
+		display champ type:opengl background:#black axes:true fullscreen:false toolbar:false autosave:false synchronized:true
 		//camera_pos: {1377.9646,1230.5875,3126.3113} camera_look_pos: {1377.9646,1230.533,0.0051} camera_up_vector: {0.0,1.0,0.0}
         //keystone: [{0.12704565027375098,-0.005697301640547492,0.0},{-0.19504933859455517,1.3124020399566794,0.0},{1.1454962633840384,1.2440344202701115,0.0},{0.8687370667296103,-0.001899100546849053,0.0}]
 		
 	   	{    	
+	   		rotation angle: 0;
 		    species building aspect: base;
 			species park aspect: base transparency:0.5 + 0.5 *(crossOverNature/crossOverTime);
 			species culture aspect: base transparency:0.5 + 0.5 *(crossOverUsage/crossOverTime);
@@ -2316,13 +2360,13 @@ experiment ReChamp type: gui autorun:true virtual:true{
 
 									
 			graphics 'tablebackground'{
-				draw geometry(shape_file_bounds) color:#white empty:true;
+				draw geometry(shape_file_bounds) color:#white wireframe:true;
 				//draw string("State: " + currentSimuState) rotate:angle at:{400,400} color:#white empty:true;
 			}
 			
 			graphics 'info'{
 				if(drawLegend){
-				  draw string(currentSimuState = 0 ? "EXISTANT" : "VISION") font:font("Helvetica", 20 , #bold) rotate:angle at:{world.shape.width*0.74,world.shape.height*0.74} color:#white empty:true;	
+				  draw string(currentSimuState = 0 ? "EXISTANT" : "VISION") font:font("Helvetica", 20 , #bold) rotate:angle at:{world.shape.width*0.74,world.shape.height*0.74} color:#white wireframe:true;	
 				}
 			}
 			
@@ -2345,25 +2389,25 @@ experiment ReChamp type: gui autorun:true virtual:true{
 			}
 
 			
-			event["p"] action: {showPeople<-!showPeople;};
-			event["v"] action: {showBike<-!showBike;};
-			event["b"] action: {showSharedMobility<-!showSharedMobility;};
-			event["n"] action: {showNature<-!showNature;};
-			event["u"] action: {showUsage<-!showUsage;};
-			event["l"] action: {showBuilding<-!showBuilding;};
-			event["r"] action: {showRoad<-!showRoad;};
-			event["m"] action: {showHotSpot<-!showHotSpot;};
-			event["f"] action: {showTrafficSignal<-!showTrafficSignal;};	
-			event["z"] action: {ask world{do updateStoryTelling (0);}updateSim<-true;};
-			event["h"] action: {ask world{do updateStoryTelling (0);}updateSim<-true;};			
-			event["1"] action: {ask world{do updateStoryTelling (1);}};
-			event["2"] action: {ask world{do updateStoryTelling (2);}};
-			event["3"] action: {ask world{do updateStoryTelling (3);}};
-			event["4"] action: {ask world{do updateStoryTelling (4);}};
-			event["w"] action: {ask world{do updateStoryTelling (1);}};
-			event["c"] action: {ask world{do updateStoryTelling (2);}};
-			event[";"] action: {ask world{do updateStoryTelling (3);}};
-			event["="] action: {ask world{do updateStoryTelling (4);}};
+			event["p"] {showPeople<-!showPeople;}
+			event["v"] {showBike<-!showBike;}
+			event["b"] {showSharedMobility<-!showSharedMobility;}
+			event["n"] {showNature<-!showNature;}
+			event["u"] {showUsage<-!showUsage;}
+			event["l"] {showBuilding<-!showBuilding;}
+			event["r"] {showRoad<-!showRoad;}
+			event["m"] {showHotSpot<-!showHotSpot;}
+			event["f"] {showTrafficSignal<-!showTrafficSignal;}	
+			event["z"] {ask world{do updateStoryTelling (0);}updateSim<-true;}
+			event["h"] {ask world{do updateStoryTelling (0);}updateSim<-true;}	
+			event["1"] {ask world{do updateStoryTelling (1);}}
+			event["2"] {ask world{do updateStoryTelling (2);}}
+			event["3"] {ask world{do updateStoryTelling (3);}}
+			event["4"] {ask world{do updateStoryTelling (4);}}
+			event["w"] {ask world{do updateStoryTelling (1);}}
+			event["c"] {ask world{do updateStoryTelling (2);}}
+			event[";"] {ask world{do updateStoryTelling (3);}}
+			event["="] {ask world{do updateStoryTelling (4);}}
 		}
 	}
 }

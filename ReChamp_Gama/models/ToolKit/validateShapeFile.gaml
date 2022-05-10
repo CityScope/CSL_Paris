@@ -65,12 +65,12 @@ global {
 		create intersection from: nodes_shapefile with: [is_traffic_signal::(read("type") = "traffic_signals"),  is_crossing :: (string(read("crossing")) = "traffic_signals"), group :: int(read("group")), phase :: int(read("phase"))];
 		create signals_zone from: signals_zone_shapefile;
 		create road from: roads_shapefile with: [lanes_nb::[int(read("lanes")),int(read("pro_lanes"))], oneway::string(read("oneway")), is_tunnel::[(read("tunnel")="yes"?true:false),(read("pro_tunnel")="yes"?true:false)]] {
-			maxspeed <- (lanes = 1 ? 30.0 : (lanes = 2 ? 40.0 : 50.0)) °km / °h;
+			maxspeed <- (num_lanes = 1 ? 30.0 : (num_lanes = 2 ? 40.0 : 50.0)) °km / °h;
 
 			switch oneway {
 				match "no" {
 					create road {
-						lanes <- myself.lanes;
+						num_lanes <- myself.num_lanes;
 						lanes_nb <- myself.lanes_nb;
 						shape <- polyline(reverse(myself.shape.points));
 						maxspeed <- myself.maxspeed;
@@ -120,7 +120,7 @@ global {
 		
 		write "testing simple connectivity";
 		loop j from: 0 to:  stateNumber-1{
-			map general_speed_map <- road as_map (each::((each.hot_spot ? 1 : 10) * (each.shape.perimeter / each.maxspeed)/(1+each.lanes)));
+			map general_speed_map <- road as_map (each::((each.hot_spot ? 1 : 10) * (each.shape.perimeter / each.maxspeed)/(1+each.num_lanes)));
 			driving_road_network << (as_driving_graph(road where (each.lanes_nb[j] > 0), intersection)) with_weights general_speed_map;
 		}
 		
