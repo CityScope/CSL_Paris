@@ -12,8 +12,8 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 	file shape_file_bounds <- file("../includes/GIS/TableBounds.shp");
 	file buildings_shapefile <- file("../includes/GIS/buildings.shp");
 	
-	file roads_shapefile <- file("../includes/GIS/roads_OSM_test.shp");
-	file nodes_shapefile <- file("../includes/GIS/nodes_OSM_test.shp");
+	file roads_shapefile <- file("../includes/GIS/roads_OSM_test2.shp");
+	file nodes_shapefile <- file("../includes/GIS/nodes_OSM_test2.shp");
 	file signals_zone_shapefile <- file("../includes/GIS/signals_zone.shp");
 	
 	file bus_shapefile <- file("../includes/GIS/lignes_bus.shp");
@@ -205,7 +205,7 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 	int offsettoSave<-250;
 	
 	init {
-		
+	try{
 		//------------------ STATIC AGENT ----------------------------------- //
 		
 		loop z over: zone_shapefile.contents {
@@ -266,8 +266,8 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 		
 		do manage_waiting_line;
 		create building from: buildings_shapefile with: [depth:float(read ("H_MOY"))];
-//		create intersection from: nodes_shapefile with: [is_traffic_signal::(read("type") = "traffic_signals"),  is_crossing :: (string(read("crossing")) = "traffic_signals"), group :: int(read("group")), phase :: int(read("phase"))];
-		create intersection from: nodes_shapefile with: [id_gis::int(read("id")), is_traffic_signal::(read("type") = "traffic_signals"),  is_crossing :: (string(read("crossing")) = "traffic_signals"), group :: int(read("group")), phase :: int(read("phase"))];
+		create intersection from: nodes_shapefile with: [is_traffic_signal::(read("type") = "traffic_signals"),  is_crossing :: (string(read("crossing")) = "traffic_signals"), group :: int(read("group")), phase :: int(read("phase"))];
+//		create intersection from: nodes_shapefile with: [id_gis::int(read("id")), is_traffic_signal::(read("type") = "traffic_signals"),  is_crossing :: (string(read("crossing")) = "traffic_signals"), group :: int(read("group")), phase :: int(read("phase"))];
 		create signals_zone from: signals_zone_shapefile;
 		
 		
@@ -362,7 +362,6 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 		}
 		
 
-		
 		ask bikelane{
 			loop i from: 0 to: length(shape.points) -2{
 				point vec_dir <- (shape.points[i+1]-shape.points[i])/norm(shape.points[i+1]-shape.points[i]);
@@ -373,15 +372,14 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 		
 		//creation of the road network using the road and intersection agents
 		graph tmp <- as_driving_graph(road, intersection) use_cache false;
-		intersection ii <- first(intersection where (each.id_gis = 161));
-		write ii.roads_in;
+//		intersection ii <- first(intersection where (each.id_gis = 161));
+//		write ii.roads_in;
 		loop j from: 0 to:  stateNumber-1{
 			people_graph << as_edge_graph(road where (each.ped_way[j] != 0)) use_cache false;
 		}
 		
 		ask intersection where each.is_traffic_signal{
 			if empty(signals_zone overlapping self){
-//				write "removing "+id_gis;
 				is_traffic_signal <- false;
 			}
 		}
@@ -392,17 +390,20 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 			driving_road_network << (as_driving_graph(road where (each.lanes_nb[j] > 0), intersection)) with_weights general_speed_map use_cache false with_shortest_path_algorithm "NBAStarApprox";
 		}
 		
-		write 'test3 '+first(intersection where (each.id_gis=161)).id_gis+' '+first(intersection where (each.id_gis=161)).is_traffic_signal;
+//		write 'test3 '+first(intersection where (each.id_gis=161)).id_gis+' '+first(intersection where (each.id_gis=161)).is_traffic_signal;
 		
 		do init_traffic_signal;
-			write 'test4 '+first(intersection where (each.id_gis=161)).id_gis+' '+first(intersection where (each.id_gis=161)).is_traffic_signal;
+//			write 'test4 '+first(intersection where (each.id_gis=161)).id_gis+' '+first(intersection where (each.id_gis=161)).is_traffic_signal;
 		
 		loop j from: 0 to: stateNumber - 1{
 			ask intersection where each.is_traffic_signal {
 				activityStates[j] <- (roads_in first_with (road(each).lanes_nb[j] > 0) != nil);	
 			}
 		}
-				
+	}catch{
+		write 'toto';
+	}
+						
 		loop j from: 0 to:  stateNumber-1{
 			ask intersection{
 				self.reachable_by_all[j] <- false;
@@ -453,9 +454,10 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 					self.location <- od_origins[j][od].location;
 					target_intersection <- od_destinations[j][od];
 					p <- compute_path(graph: tmp_g, target: target_intersection);
-					ask current_road as road {
-						do unregister(myself);
-					}
+//					ask current_road as road {
+//						do unregister(myself);
+//					}
+					do unregister;
 				}
 				od_paths[j] << od::p;
 			} 
@@ -826,13 +828,7 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 		loop j from: 0 to:  stateNumber-1{
 			tmp_car_graph <- as_edge_graph(road where (each.lanes_nb[j] != 0)) use_cache false;
 			loop i over: (remove_duplicates(traffic_signals collect(each.group)) - 0) {	// loop over traffic signals groups
-				write i;
 				list<intersection> gp <- traffic_signals where(each.group = i);
-				if i=11{
-					write gp;
-					write gp collect (each.id_gis);
-				}
-	//			write gp;
 				int nb_phases <- length(remove_duplicates(gp collect(each.phase)));
 				if length(remove_duplicates(gp collect(each.phase)))<2{
 					write "Warning, only "+length(remove_duplicates(gp collect(each.phase)))+" phases detected for traffic signals group n°"+i;
@@ -840,19 +836,11 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 				if nb_phases != length(remove_duplicates(gp collect(each.phase))){
 					write "Warning, expecting "+nb_phases+" phases for group n°"+i+", but found "+remove_duplicates(gp collect(each.phase));
 				}
-			//	int nb_phases <- length(remove_duplicates(gp collect(each.phase)));
-			//	int nb_phases <- max(remove_duplicates(gp collect(each.phase)));
 				list<list<road>> roads_per_phase <- list_with(nb_phases,[]);
-//				write sample(roads_per_phase);
-//				write "nb_phases: " + nb_phases;
-//				i <- nb_phases = 2 ? 1 : first(remove_duplicates(gp collect(each.phase)));
 				loop i1 over: gp{
 					list<intersection> i_group <- intersection where (each.group = i and each.phase = i1.phase) - i1;
 					loop i2 over: i_group{
 						path p <- path_between(tmp_car_graph,i1,i2);
-						//write 'edges '+int(i1)+" "+int(i2)+" "+p.edges;
-			//			write 'p';
-		//				write p;
 						bool add_next_road <- true; 
 						if p!=nil and i1.location = first(road(first(p.edges)).shape.points) and i2.location = last(road(last(p.edges)).shape.points){// do not add path if the path does not strictly joins the two intersections
 	
@@ -862,19 +850,7 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 									add_next_road <- false;
 								}
 								if add_next_road{
-									//write 'test: '+int(i1)+' '+' i2: '+int(i2);
-				//					write "test: "+i;
-//									write i1.phase;
-						//			write roads_per_phase;
-//									write length(roads_per_phase);
-//									write(i1.phase);
-//									write nb_phases;
-//						//			write r;
-						//			if int(r)!=0{
-										roads_per_phase[i1.phase-1] << r;
-							//			write roads_per_phase;
-							//			write ' ';
-							//		}
+									roads_per_phase[i1.phase-1] << r;
 								}
 							}
 						}
@@ -910,7 +886,7 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 			put remove_duplicates(blocked_roads[i]) at: i in: blocked_roads;
 		}
 		
-
+write "test3";
 		//init traffic lights that are not in main area
 		list<list<intersection>> groupes <- traffic_signals where (each.group = 0) simple_clustering_by_distance dist_group_traffic_light;
 		loop gp over: groupes {
@@ -960,6 +936,7 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 				}
 			}
 		}
+		write "test 10";
 		ask traffic_signals where (each.group = 0){
 			loop rd over: roads_in {
 				if not(rd in ways2) {
@@ -967,6 +944,7 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 				}
 			}
 		} 
+	write 'fin init';
 	}
 
 	
@@ -2212,7 +2190,7 @@ species intersection skills: [skill_road_node] {//schedules:[]{
 	bool is_crossing;
 	int group;
 	int id;
-	int id_gis;
+//	int id_gis;
 //	float time_to_change <- traffic_light_duration;
 //	float free_time <- traffic_light_duration;
 	float cpt_free;
