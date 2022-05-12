@@ -8,312 +8,530 @@
 model networkCleaner
 
 global {
-	//LIGNES A MODIFIER EN FONCTION DES SHAPEFILES:
-	// input file
-	//output file
-	// attributes_to_match
-	// create road
-	// attributs des routes
-	// save road
-	bool clean_and_save <- false;
-
-	string intersections_file <- "../../includes/GIS/nodes_OSM_test.shp";
+	string intersections_file <- "../../includes/GIS/nodes_OSM.shp";
 	string roads_file <- "../../includes/GIS/roads_OSM.shp";
-	string intersections_output_file <- "../../includes/GIS/nodes_OSM_test2.shp";
-	string roads_output_file <- "../../includes/GIS/roads_OSM_test2.shp";
-	list<string> attributes_to_match <- ["lanes","name","other_tags"];
-	
-	list<rgb> color_list <- [#green, #purple, #cyan, #ivory, #yellow];
+	string intersections_output_file <- copy_between(intersections_file,0,length(intersections_file)-4)+"_out.shp";
+	string roads_output_file <- copy_between(roads_file,0,length(roads_file)-4)+"_out.shp";
 
+	float seed <- 0.05854642306653;
+	float NORMAL_THICKNESS <- 0.5;
+	float MEDIUM_THICKNESS <- 1.5;
+	float HIGH_THICKNESS <- 2.5;
+	float tolerance <- 0.0001 parameter: true on_change: refresh_tolerance;
+	bool override_null_values_roads <- false parameter: true on_change: refresh_merge;
+	bool override_null_values_intersections <- true parameter: true on_change: refresh_intersections;
+	list road_parameters_to_match <- roads_shapefile.attributes - ['the_geom','id','test_id'] parameter: true on_change: refresh_merge;
+	list intersection_parameters_to_match <- intersections_shapefile.attributes - ['the_geom','id','test_id'] parameter: true;
+
+	list<list<road>> to_merge <- [];
+	list<intersection> orphan_intersections <- [];
+	list<road> orphan_roads <- [];
+	list<list<intersection>> duplicate_intersections <- [];
 	list<string> roads_attributes;
 	list<string> intersections_attributes;
+	list<point> end_vertices;
+	list<point> all_vertices;
+	
 
-	file roads_shapefile <- file(roads_file);
+	shape_file roads_shapefile <- shape_file(roads_file);
 	shape_file intersections_shapefile <- shape_file(intersections_file);
 	geometry shape <- envelope(roads_file);
 	
-	list<string> excluded_attributes <- ["shape","id_gis","id","name","color"];
-//	list<string> excluded_attributes <- ["shape","color"];
-
-//	int unmerged_count <- 0;
-	
+	//list<string> excluded_attributes <- ["shape","id_gis","id","name","color"];
+		
 	init {
-		create road from: roads_shapefile with:  [
-			lanes::int(read("lanes")),
-			oneway::string(read("oneway")), 
-			tunnel::string(read("tunnel")),
-			pro_lanes::int(read("pro_lanes")), 
-			pro_tunnel::string(read("pro_tunnel")),
-			sideoffset::int(read("sideoffset")),
-			p_before::string(read("p_before")),
-			p_after::string(read("p_after")), 
-			maxspeed::float(read("maxspeed")),
-			bus_lane::int(read("bus_lane")),
-			bike_lane::int(read("bike_lane")),
-			bike_l_aft::int(read("bike_l_aft"))
-		];
-		
-	loop geom over: intersections_shapefile.contents {
-		create intersection with:(shape:geom, attributes_map:geom.attributes) {
+		loop geom over: roads_shapefile.contents {
+			create road with:(shape:geom);
+		}		
+		loop geom over: intersections_shapefile.contents {
+			create intersection with:(shape:geom);
 		}
+		
+		end_vertices <- remove_duplicates(road accumulate (each.extremities));
+		all_vertices <- remove_duplicates(road accumulate (each.shape.points));
+	
+		
+		ask road{
+			do compute_extremities;
+		}
+		
+		ask intersection{
+			old_location <- location;
+		}
+		
+		roads_attributes <- roads_shapefile.attributes - 'the_geom';
+		intersections_attributes <- intersections_shapefile.attributes - 'the_geom';
+		
+		
+
+		do find_orphans_and_duplicate_intersections;
+		do find_mergeable_and_orphan_roads;
 	}
 	
-
-//	intersections_attributes <- intersections_shapefile.attributes - 'the_geom';
-//		write intersections_attributes;
-//		matrix data <- matrix(intersections_shapefile);
-//		write data column_at 0;
-		
-		
-//		loop i over: intersections_shapefile{
-//			write i;
-//			write attributes(i);
-//		}
-//		loop i over: intersections_shapefile{
-//			write i;
-//			write attributes(i);
-//		}
-		
-	//	write attributes(intersections_shapefile[1]);
-//		create intersection from: intersections_shapefile with: [
-//			type::string(read("attributes"))
-////			type::string(read("type")), 
-////			crossing::string(read("crossing")), 
-////			group :: int(read("group")), 
-////			phase :: int(read("phase"))
-//		];	
-
-//		
-//		do find_orphan_roads;
-//		do test_duplicate_intersections;
-//		do find_orphan_intersections;
-
-		if clean_and_save{
-			write "Cleaning done, output saved to file: "+roads_output_file+"/"+intersections_output_file;
-		}
-		save road to: roads_output_file attributes: [
-			"lanes"::lanes,
-			"oneway"::oneway,
-			"tunnel"::tunnel,
-			"pro_lanes"::pro_lanes,
-			"pro_tunnel"::pro_tunnel,
-			"sideoffset"::sideoffset,
-			"p_before"::p_before,
-			"p_after"::p_after,
-			"maxspeed"::maxspeed,
-			"bus_lane"::bus_lane,
-			"bike_lane"::bike_lane,
-			"bike_l_aft"::bike_l_aft
-		] type: "shp"; 
-	
-//		save intersection to: intersections_output_file attributes: [
-//			"type"::type,
-//			"crossing"::crossing,
-//			"group"::group,
-//			"phase"::phase
-//		] type: "shp"; 
-	}
-	
-	action test_duplicate_intersections{
-		write "Searching duplicate intersections...";
-		list<list<intersection>> duplicates <- [];
-		loop i over: intersection{
-			list<intersection> tmp <- (intersection - i -(duplicates accumulate (each))) where(each.location = i.location);
-			if not empty(tmp) {duplicates << [i]+tmp;}
-		}
-		if length(duplicates) = 0 {
-			write "No duplicated node found.";
+	action refresh_merge{
+		if length(road_parameters_to_match - roads_attributes)>0{
+			write "Invalid parameter list for roads. Parameters "+(road_parameters_to_match - roads_attributes)+" do not exist.";
+			write "The parameters should be in "+roads_attributes;
 		}else{
-			write ""+length(duplicates)+" duplicated nodes found. List:";
-			loop i from: 0 to: length(duplicates)-1{
-				ask duplicates[i]{
-					color <- color_list[min(i,4)];
-				}
-				if clean_and_save{
-					write "intersections "+(duplicates[i] collect int(each)) color: color_list[min(i,4)];
-					do merge_duplicate_intersections(duplicates[i]);
-				} else{
-					write "intersections "+(duplicates[i] collect int(each)) color: color_list[min(i,4)];					
-				}
-			}
+			do find_mergeable_and_orphan_roads;
+			do refresh_display;
 		}
 	}
 	
-	action find_orphan_roads{
-		write "Looking for orphan roads (every road should have an intersection at both extremities";
-		list<road> orphan_roads <- road where (length(intersection overlapping each)<length(remove_duplicates(each.extremities())));
-		if length(orphan_roads)=0{
-			write "No orphan road found.";
+	action refresh_intersections{
+		if length(intersection_parameters_to_match - intersections_attributes)>0{
+			write "Invalid parameter list for intersections. Parameters "
+				+(intersection_parameters_to_match - intersections_attributes)+" do not exist.";
+			write "The parameters should be in "+intersections_attributes;
 		}else{
-			write "Found "+length(orphan_roads)+" orphan roads: "+(orphan_roads collect(int(each)));
-			if clean_and_save {write "Fixing the issue by adding intersections...";}
-			loop r over: orphan_roads{
-//				write 'r '+int(r)+' '+length(intersection overlapping r);
-				r.color <- #orange;
-				r.thickness <- 1.0;
-				if clean_and_save{
-					loop e over: r.extremities() - (intersection collect each.location) {//loop over orphan extremities 
-						create intersection{
-							location <- e.location;
-						}
+			do find_orphans_and_duplicate_intersections;
+			do refresh_display;
+		}
+	}
+	
+	action refresh_tolerance{
+		ask road where each.splitted{
+			do die;
+		}
+		ask road where each.to_split{
+			to_split <- false;
+		}
+		ask orphan_intersections{
+			do try_to_snap;
+		}
+		ask orphan_roads{
+			do try_to_snap;
+		}
+		do refresh_display;
+	}
+	
+	action refresh_display {
+		ask experiment {
+			do update_outputs(true);
+		}
+	}
+	
+	reflex clean_and_save when: cycle>0{
+		write "\n\n Start cleaning.";
+		do merge_duplicate_intersections;
+		do merge_roads;
+
+		ask road where (each.to_kill){
+			do die;
+		}
+		do fix_orphan_roads;
+		
+		write "Cleaning done, savinf output to files: "+roads_output_file+"/"+intersections_output_file;
+	
+		save road collect each.shape to: roads_output_file type: "shp" attributes: roads_attributes;	
+		save intersection collect each.shape to: intersections_output_file type: "shp" attributes: intersections_attributes;
+		do pause;
+	}
+	
+	action find_mergeable_and_orphan_roads{
+		write "\n***********************************\nSearching mergeable roads...";
+		
+		ask road{do reset;}
+		int next_merge_index <- 1;
+		list<road> road_list <- road where (length(each.free_extremities)>0);// find road with free extremities
+		list<point> extr <-road_list accumulate(each.free_extremities);
+		loop e over: extr{
+			list<road> connected_roads <- road where (e in each.free_extremities);
+			if length(connected_roads)=2{
+				list<int> associated_groups <- remove_duplicates(connected_roads collect(each.merge_group)) - 0;
+				if empty(associated_groups){
+					ask connected_roads{
+						merge_group <- next_merge_index;
+					}
+					next_merge_index <- next_merge_index + 1;
+				}else{
+					int index <- min(associated_groups);
+					ask road where (each.merge_group in associated_groups){
+						merge_group <- index;
+					}
+					ask connected_roads{
+						merge_group <- index;
 					}
 				}
 			}
 		}
+		loop g over: remove_duplicates(road collect(each.merge_group))-0{
+			rgb new_color <- rnd_color(255);
+			write 'Roads '+(road where(each.merge_group = g)) collect(int(each))+' are candidate for merging.' color: new_color;
+			list<road> current_group <- road where(each.merge_group = g);
+			ask current_group{
+				color <- new_color;
+			}
+			list<string> unmatchable_attributes <- road_parameters_to_match 
+					where (!same_value(current_group, each, override_null_values_roads));
+			if empty(unmatchable_attributes){
+				write 'Merging roads '+current_group collect(int(each))+'.' color: new_color;
+				ask road where(each.merge_group = g){
+					color <- new_color;
+					mergeable <- true;
+				}
+			}else{
+				write 'Cannot merge roads '+current_group collect(int(each))+', intersections will be added.' color: new_color;
+				write 'Conflicting attributes values: '+unmatchable_attributes color: new_color;
+				ask current_group{
+					mergeable <- false;
+				}
+			}	
+			
+//			bool flag <- true;		
+//			write "kkkkkkkkkkkkkkk";
+//			
+//			loop a over: road_parameters_to_match{
+//				list values <- (road where(each.merge_group = g)) collect(each get a);
+//	
+//				if  !all_equals(values, false){
+//					if flag{
+//						write "Impossible to merge:" color: new_color;
+//						flag <- false;
+//					}
+//					
+//					write "attribute '"+a+"' has different values: "+remove_duplicates(values) color: new_color;
+//					write !same_value(road where(each.merge_group = g), a, override_null_values_roads);
+//					ask road where(each.merge_group=g){
+//						mergeable <- false;	
+//					}
+//				}
+//			}
+//			if !flag{
+//				write "Clean shape file attributes, otherwise intersections will be added." color: new_color;
+//			}
+		}
+		do find_orphan_roads;	
 	}
 	
-	action find_orphan_intersections{
-		graph tmp <- as_driving_graph(road, intersection) use_cache false;
-//		intersection example <- first(intersection where (each.id_gis = 161));
-//		write "roads in for "+int(example)+" "+example.roads_in;
-//		write "roads out for "+int(example)+" "+example.roads_out;
-		ask intersection {
-			if length(roads_in)+length(roads_out) = 0{
-				write "Intersection "+int(self)+" is not connected to any road.";
-				if clean_and_save{
-					do die;
+	
+	action find_orphan_roads{
+		write "\n***********************************\nLooking for orphan roads (roads with missing intersection at extremities)...";
+		orphan_roads <- (road where (each.merge_group = 0)) where (length(each.free_extremities)>0);
+		if length(orphan_roads)=0{
+			write "No orphan road found.";
+		}else{
+			write "Found "+length(orphan_roads)+" orphan roads: "+(orphan_roads collect(int(each)));
+			ask orphan_roads{
+				color <- rnd_color(255);
+				do try_to_snap;
+			}
+		}
+	}
+	
+	
+	action merge_roads{
+		write "Merging roads...";
+		loop g over: remove_duplicates(road collect(each.merge_group))-0{
+			list<road> lr <- road where(each.merge_group = g);
+			if first(lr).mergeable{
+				road r1 <- lr[0];
+				lr <- lr - r1;
+				loop while: length(lr)>0{
+					road r2 <- first(lr overlapping r1);
+//					write "merging "+r1+" and "+r2;
+					lr <- lr - r2;
+					ask r2 {to_kill <- true;}
+					if last(r1.shape.points)=first(r2.shape.points) {
+							r1.shape <- polyline(first(length(r1.shape.points)-1,r1.shape.points)  + r2.shape.points);
+					}else{
+						r1.shape <- polyline(first(length(r2.shape.points)-1,r2.shape.points)  + r1.shape.points);					
+					}
+					ask r1 {do compute_extremities;}
 				}
 			}
-//			list<point> rp <- remove_duplicates((road overlapping self) accumulate (each.shape.points));
-//			point cp <- rp closest_to self;
-//			write "int: "+int(self)+" "+self.location;
-//			write (road overlapping self) ;
-//			list<road> r <-(road overlapping self);
-//			loop i from:0 to: length(r)-1{
-//				r[i].color <- color_list[i];		
 		}
 	}
 	
-	action merge_duplicate_intersections(list<intersection> L){
-		list<string> att <- attributes(first(L)).keys-excluded_attributes;
-		list<bool> same_values <- [];
-		loop a over: att{
-			same_values << length(remove_duplicates(L collect attributes(each)[a]))=1;
-		}
-//		write same_values;
-//		write "truc 1: "+ all_indexes_of(same_values,true);
-//		list<int> truc2 <- all_indexes_of(same_values,true);
-//		write "truc 2:"+truc2;
-		if length(all_indexes_of(same_values,false)) > 0{
-			write "Cannot remove duplicates from "+L+" because there are the following conflicting attributes: ";
-//			write all_indexes_of(same_values,false); 
-	//		list<int> truc <- all_indexes_of(same_values,true); 
-			write (all_indexes_of(same_values,false)) collect (att[each]);
+
+	bool all_equals(list L, bool ignore_null){  //returns true if all the elements of a list are equal
+												// if ignore_null = true, NULL values are not counted
+		if ignore_null{
+			return length(remove_duplicates(L)-'')<=1;
 		}else{
-			ask L - first(L){
-				do die;
+			return length(remove_duplicates(L))=1;
+		}	
+	}
+	
+	bool same_value(list<geometry> L, string a, bool ignore_null){//returns true if all the elements of a list are equal
+																  // if ignore_null = true, NULL values are not counted
+		return all_equals(L collect (each get a), ignore_null);
+	}
+	
+
+	
+	action fix_orphan_roads{
+		write "Fixing remaining orphan roads by adding intersections...";
+		write orphan_roads;
+		loop r over: orphan_roads{
+			loop e over: r.extremities - (intersection collect each.location) {//loop over orphan extremities 
+				create intersection{
+					location <- e.location;
+					created <- true;
+				}
+			}
+		}
+	}
+	
+	
+
+
+
+	action find_orphans_and_duplicate_intersections{
+		orphan_intersections <- [];
+		duplicate_intersections <- [];
+		ask intersection {do reset;}
+		
+		write "\n***********************************\nSearching orphan intersections...";
+		end_vertices <- remove_duplicates(road accumulate (each.extremities));
+		all_vertices <- remove_duplicates(road accumulate (each.shape.points));
+		
+		ask intersection{
+			if not(self.location in end_vertices){
+				orphan_intersections << self;
+			}
+		}
+		if empty(orphan_intersections){
+			write "No orphan intersection found.";
+		}else{
+			write "Found "+length(orphan_intersections)+" orphan intersection(s).";
+			ask orphan_intersections {do try_to_snap;}
+		}
+		
+		
+		write "\n***********************************\nSearching duplicate intersections...";
+		
+		loop i over: intersection{
+			list<intersection> tmp <- (intersection - i -(duplicate_intersections accumulate (each))) where(each.location = i.location);
+			if not empty(tmp) {duplicate_intersections << [i]+tmp;}
+		}
+		if length(duplicate_intersections) = 0 {
+			write "No duplicates found.";
+		}else{
+			write "Found "+length(duplicate_intersections)+" duplicated nodes. List:";
+			loop i from: 0 to: length(duplicate_intersections)-1{
+				rgb new_color <- rnd_color(255);
+				ask duplicate_intersections[i]{
+					color <- new_color;
+				}
+				list<string> unmatchable_attributes <- intersection_parameters_to_match 
+					where (!same_value(duplicate_intersections[i], each, override_null_values_intersections));
+				if empty(unmatchable_attributes){
+					write "intersections "+(duplicate_intersections[i] collect int(each))+" will be merged." color: new_color;
+					ask duplicate_intersections[i]{fixed <- true;}
+				}else{
+					write "intersections "+(duplicate_intersections[i] collect int(each))+" cannot be merged (different values found for attributes "
+						+unmatchable_attributes+")." color: new_color;
+					ask duplicate_intersections[i]{unfixable <- true;}
+				}				
+			}
+		}
+	}
+
+
+	action merge_duplicate_intersections{
+		loop L over: duplicate_intersections{
+			if !first(L).unfixable{
+				loop a over: intersections_attributes{
+					list possible_values <- remove_duplicates(L collect (each get a))-'';
+					if !empty(possible_values){
+						ask first(L){ set a value: first(possible_values);}
+					}
+				}
+				write L;
+				write L-first(L);
+				ask L - first(L){
+						do die;
+				}
 			}
 		}
 		
 	}
 		
-//	action merge(new_road r1, new_road r2){// does not merge two edges if they don't have the same attributes, or are in opposit ways.
-//	    if attributes_to_match accumulate(get(r1,each)) = attributes_to_match accumulate(get(r2,each)){
-//			if last(r2.shape.points) = first(r1.shape.points){			
-//				r2.shape <- polyline(first(length(r2.shape.points)-1,r2.shape.points)  + r1.shape.points);
-//				vertices[last(r1.shape.points)] <- vertices[last(r1.shape.points)] - r1 + r2;
-//				ask r1 {do die;}		
-//			}else if last(r1.shape.points) = first(r2.shape.points){
-//				r1.shape <- polyline(first(length(r1.shape.points)-1,r1.shape.points)  + r2.shape.points);
-//				vertices[last(r2.shape.points)] <- vertices[last(r2.shape.points)] - r2 + r1;	
-//				ask r2 {do die;}
-//			}
-//		}else{
-//			write "Unmerged roads:";
-//			write ""+r1.name+"-- lane numbers "+r1.lanes+", other_tags: "+r2.other_tags;
-//			write ""+r2.name+"-- lane numbers "+r2.lanes+", other_tags: "+r2.other_tags+"\n";
-//			unmerged_count <- unmerged_count + 1;
-//		}
-//	}
 }
 
 
 
 
-species road  skills: [skill_road]{
-
-	int lanes;
-	string oneway;
-	string tunnel;
-	int pro_lanes; 
-	string pro_tunnel;
-	int sideoffset;
-	string p_before;
-	string p_after;
-	float maxspeed;
-	int bus_lane;
-	int bike_lane;
-	int bike_l_aft;
+species road skills: [skill_road]{
+	int merge_group <- 0;
+	list<point> extremities;
+	list<point> free_extremities;
+	bool mergeable;
+	bool to_kill <- false;
+	bool to_create <- false;
+	bool splitted <- false;
+	bool to_split <- false;
+	map<point,intersection> intersections_to_snap <- [];
 	
-	float thickness <- 0.5;	
-	rgb color <- #lightgrey;//rnd_color(255);
+//	float thickness <- NORMAL_THICKNESS;	
+//	float after_thickness <- NORMAL_THICKNESS;
+	rgb color <- #lightgrey;
+	//rgb after_color <- color;
 	
-//	init{
-//		if p_before = nil{
-//			write "Road "+int(self)+" has no value for attribute 'p_before'.";
-//			if clean_and_save{
-//				write "Replacing with 1.";
-//				p_before <- "1";			
-//			}
-//		}
-//		if p_after = nil{
-//			write "Road "+int(self)+" has no value for attribute 'p_after'.";
-//			if clean_and_save{
-//				write "Replacing with 1.";
-//				p_after <- "1";
-//			}
-//		}
-//		if maxspeed = 0{
-//			write "Road "+int(self)+" has no value for attribute 'maxspeed'.";
-//			if clean_and_save{
-//				maxspeed <- 90.0;
-//			}		
-//		}
-//	}
-	
-	list<point> extremities{
-		return [first(shape.points),last(shape.points)];
-	}
-	
-	aspect base{	
-		draw shape+thickness  color: color ;
-		loop p over: shape.points{
-			draw circle(thickness*1.5) at: p color: #green;
+	action split_at(point p){
+		if not(p in shape.points){
+			write 'Error, cannot split road since vertex '+p+'is not in the shape' color: #red;
+		}else{
+			to_kill <- true;
+			int i <- shape.points index_of p;
+			create road{
+				shape <- myself.shape;
+				shape <- polyline(copy_between(myself.shape.points,0,i+1));
+				splitted <- true;
+			}
+			create road{
+				shape <- myself.shape;
+				shape <- polyline(copy_between(myself.shape.points,i,length(myself.shape.points)));
+				splitted <- true;
+			}
+			to_split <- true;
 		}
 	}
+
+
+	action compute_extremities{
+		extremities <-[first(shape.points),last(shape.points)];
+		free_extremities <- extremities - (intersection collect each.location);
+	}
+	
+	action reset{
+		color <- #lightgrey;
+		mergeable <- false;
+		merge_group <- 0;
+		to_kill <- false;
+		to_create <- false;
+//		thickness <- NORMAL_THICKNESS;	
+//		after_thickness <- NORMAL_THICKNESS;
+		do compute_extremities;
+	}
+	
+	action try_to_snap {
+		intersections_to_snap <- [];
+		if length(free_extremities)>0{
+			loop e over: free_extremities{
+				intersection i1 <- intersection closest_to e;
+				if distance_to(i1.location, e)< tolerance{
+					put i1 key: e in: intersections_to_snap;
+				}
+			}
+		}
+	}
+
+	
+	aspect base{
+		if not(to_create){
+			draw shape+NORMAL_THICKNESS  color: color ;		
+			loop p over: shape.points{
+				draw circle(NORMAL_THICKNESS*1.5) at: p color: #green;
+			}		
+		}
+	}
+	
+	aspect clean{
+		if not(to_kill or to_split){
+			draw shape+NORMAL_THICKNESS color: #lightgrey;
+			if merge_group > 0{
+				draw shape+HIGH_THICKNESS color: mergeable?#green:#orange;
+			}
+			if (to_create or splitted){
+				draw shape+HIGH_THICKNESS color: #blue;
+			}
+		}
+
+	}
+		
+//	if length(free_extremities)>0{
+//			if length(intersections_to_snap)=length(free_extremities){
+//				draw shape+after_thickness color: #green;
+//			}
+//		}	
+//	}
 }
 
 
 
 species intersection  skills: [skill_road_node] {
-//	string type;
-//	string crossing;
-//	int group;
-//	int phase;
-//	int id;
-	map attributes_map;
+	bool fixed <- false;
+	bool created <- false;
+	bool unfixable <- false;
+	point old_location;
 	rgb color <- #darkgrey;
 	
-	init{
-		write attributes_map;
+	action reset{
+		fixed <- false;
+		created <- false;
+		unfixable <- false;	
+		location <- old_location;	
+		color <- #darkgrey;
 	}
 	
-	aspect base{	
-		draw circle(3) color: color wireframe: color = #darkgrey?true:false;
+	action try_to_snap{
+		do reset;
+		color <- rnd_color(255);
+		point closest_vertex <- all_vertices closest_to self;
+		if old_location distance_to closest_vertex < tolerance{
+			list<road> lr <- road where(closest_vertex in each.shape.points);
+			if closest_vertex in (lr accumulate (each.extremities)){
+				write 'Moving '+int(self)+' to nearest road end/start vertex.' color: color;
+				fixed <- true;
+				location <- closest_vertex;
+			}else{
+				write 'Moving '+int(self)+' to nearest road vertex and split roads.' color: color;
+				fixed <- true;
+				location <- closest_vertex;
+				ask lr{do split_at(closest_vertex);}
+			}
+		}else{
+			write 'Removing '+int(self)+' (too far from any vertex, change tolerance to keep it).' color: color;
+			unfixable <- true;
+		}
+	}
+
+	aspect base{
+		if !created{
+			draw circle(3) color: color wireframe: color = #darkgrey?true:false;
+		}	
+	}
+	
+	aspect clean{
+		draw circle(3) color: #darkgrey wireframe: true;
+		if created{
+			draw circle(5) color: #blue;
+		}
+		if fixed{
+			draw circle(5) color: #green;
+		}
+		if unfixable{
+			draw circle(5) color: #red;
+		}
 	}
 }
 
 
 experiment clean type: gui {
-	text "Chose 'save to file' and rerun the model to save the results in output files." category: "Save to files";
-	parameter "Save to file" var: clean_and_save category: "Save to files";
+	text "Click 'run' to save the results in output files." category: "Save to files";
 	parameter "Road shapefile" var: roads_output_file  category: "Save to files";
 	parameter "Intersection shapefile" var: intersections_output_file  category: "Save to files";
+	text "If roads have different values for the parameters that are listed bellow, they will not be merged (click on the 'edit' button for a friendlier interface)." category: "Clean intersections";
+	parameter inter name:"" var: intersection_parameters_to_match category: "Clean intersections";
+	parameter "Override null values for intersections" var: override_null_values_intersections category: "Null values";
 	
-	output {	
-		display SIG background:#black {
+	text "Adjust tolerance to snap orphan roads to closest intersections" category: "Orphan roads";
+	parameter "Tolerance" var: tolerance category: "Orphan roads";
+	text "If roads have different values for the parameters that are listed bellow, they will not be merged (click on the 'edit' button for a friendlier interface)." category: "Merge roads";
+	parameter road_params name:" " var: road_parameters_to_match category: "Merge roads";
+	parameter "Override NULL values for road merge" var: override_null_values_roads category: "Null values";
+	
+	output {
+		layout #split;//#vertical;	
+		display Identification background:#black {
 			species road aspect:base;	
 			species intersection aspect:base;						
+		}
+		display Cleanable name:"After cleaning" background:#black {
+			species road aspect:clean;	
+			species intersection aspect:clean;						
 		}
 	}
 }

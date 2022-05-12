@@ -12,8 +12,8 @@ global {//schedules:  station + road + intersection + culture + car + bus + bike
 	file shape_file_bounds <- file("../includes/GIS/TableBounds.shp");
 	file buildings_shapefile <- file("../includes/GIS/buildings.shp");
 	
-	file roads_shapefile <- file("../includes/GIS/roads_OSM_test2.shp");
-	file nodes_shapefile <- file("../includes/GIS/nodes_OSM_test2.shp");
+	file roads_shapefile <- file("../includes/GIS/roads_OSM_out.shp");
+	file nodes_shapefile <- file("../includes/GIS/nodes_OSM_out.shp");
 	file signals_zone_shapefile <- file("../includes/GIS/signals_zone.shp");
 	
 	file bus_shapefile <- file("../includes/GIS/lignes_bus.shp");

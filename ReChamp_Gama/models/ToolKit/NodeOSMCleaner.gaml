@@ -54,14 +54,11 @@ global {
 		];
 		
 		intersections_attributes <- intersections_shapefile.attributes - 'the_geom';
-		write intersections_attributes;
-		write intersections_shapefile[0];
 		create intersection from: intersections_shapefile with: [
-			type::string(read("attributes"))
-//			type::string(read("type")), 
-//			crossing::string(read("crossing")), 
-//			group :: int(read("group")), 
-//			phase :: int(read("phase"))
+			type::string(read("type")), 
+			crossing::string(read("crossing")), 
+			group :: int(read("group")), 
+			phase :: int(read("phase"))
 		];	
 
 //		
